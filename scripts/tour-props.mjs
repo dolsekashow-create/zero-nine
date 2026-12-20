@@ -19,7 +19,7 @@ fs.mkdirSync(out, { recursive: true });
 const sheets = {
   anubis: { file: 'anubis-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.6 },
   brazier: { file: 'brazier-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 640, round: 2 },
-  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.2, rows: 120, limbs: 1.15 },
+  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.2, rows: 120, limbs: 1.15, cutouts: true },
   altar: { file: 'altar-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 520, round: 10, rows: 40 },
   desk: { file: 'desk-sheet', order: ['front', 'back', 'nx', 'px', 'top'], h: 520, round: 10, rows: 48 },
 };
@@ -90,7 +90,7 @@ for (const [name, cfg] of Object.entries(sheets)) {
   });
   if (views.length !== cfg.order.length) console.warn(`${name}: found ${views.length} views, expected ${cfg.order.length}`);
   const raw = { raw: { width: W, height: H, channels: 4 } };
-  const faces = {};
+  const faces = {}, cut = {};
   for (let i = 0; i < Math.min(views.length, cfg.order.length); i++) {
     const b = views[i], face = cfg.order[i];
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
@@ -98,6 +98,13 @@ for (const [name, cfg] of Object.entries(sheets)) {
     const mask = new Uint8Array(w * h);
     for (let p = 0; p < w * h; p++) mask[p] = crop[p * 4 + 3] > 140 ? 1 : 0;
     faces[face] = { w, h, mask };
+    // people are shown as pictures that turn with the view, so keep a cut-out (transparent) copy
+    if (cfg.cutouts) {
+      const sc = Math.min(1, 1024 / h);
+      await sharp(crop, { raw: { width: w, height: h, channels: 4 } }).resize(Math.round(w * sc), Math.round(h * sc))
+        .webp({ quality: 85, alphaQuality: 90 }).toFile(path.join(out, `${name}-${face}-cut.webp`));
+      cut[face] = [w, h];
+    }
     // the paint must reach the very edge of the carved body: grow the colours outwards
     const rgba = Buffer.from(crop);
     let filled = Uint8Array.from(mask);
@@ -132,7 +139,7 @@ for (const [name, cfg] of Object.entries(sheets)) {
   fs.writeFileSync(path.join(out, `${name}.bin`), bin);
   info[name] = {
     W: +m.W.toFixed(4), D: +m.D.toFixed(4), lo: lo.map((x) => +x.toFixed(5)), hi: hi.map((x) => +x.toFixed(5)), verts: m.positions.length / 3, tris: m.indices.length / 3,
-    idx32: m.indices instanceof Uint32Array, faces: Object.keys(faces),
+    idx32: m.indices instanceof Uint32Array, faces: Object.keys(faces), ...(cfg.cutouts ? { cut } : {}),
   };
   console.log(name, JSON.stringify(info[name]), Math.round(bin.length / 1024) + 'KB');
 }

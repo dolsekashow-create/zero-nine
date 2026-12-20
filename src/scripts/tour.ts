@@ -137,7 +137,7 @@ const glowTex = (() => {
 // props: a smooth body carved from the object's silhouettes (scripts/sculpt.mjs), painted by
 // projecting each of its pictures onto the side it faces and blending them where the surface turns.
 type Face = 'front' | 'back' | 'px' | 'nx' | 'top';
-type PropMeta = { W: number; D: number; lo: number[]; hi: number[]; verts: number; tris: number; idx32: boolean; faces: Face[] };
+type PropMeta = { W: number; D: number; lo: number[]; hi: number[]; verts: number; tris: number; idx32: boolean; faces: Face[]; cut?: Partial<Record<Face, [number, number]>> };
 const PROPS = propInfo as unknown as Record<string, PropMeta>;
 const propGeos: Record<string, THREE.BufferGeometry> = {};
 const propMats: Record<string, THREE.ShaderMaterial> = {};
@@ -238,13 +238,35 @@ const label = (text: string, sub = '', w = 4) => {
   return plane(w, (w * c.height) / c.width, new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
 };
 
+// ---------- people ----------
+// A person is drawn as their picture from the side you are looking at (front / right / back / left,
+// from the turnaround sheet), always upright and turned to you; they turn to face you as you come near.
+type Person = { mesh: THREE.Mesh; mats: Record<'front' | 'px' | 'back' | 'nx', THREE.MeshBasicMaterial>; aspect: Record<string, number>; h: number; base: number; yaw: number; phase: number };
+const people: Person[] = [];
+function person(name: string, h: number, x: number, z: number, face: number) {
+  const cut = PROPS[name].cut!;
+  const views = ['front', 'px', 'back', 'nx'] as const;
+  const mats = {} as Person['mats'], aspect: Record<string, number> = {};
+  for (const v of views) {
+    mats[v] = mat(tex(`/tour/props/${name}-${v}-cut.webp`), { transparent: true, alphaTest: 0.45 });
+    aspect[v] = cut[v]![0] / cut[v]![1];
+  }
+  const g = new THREE.PlaneGeometry(1, 1); g.translate(0, 0.5, 0);
+  const mesh = new THREE.Mesh(g, mats.front);
+  add(mesh, x, 0, z);
+  circles.push({ x, z, r: 0.35 });
+  tags.push({ text: TAG_NAMES[name] ?? '', x, y: h + 0.35, z });
+  people.push({ mesh, mats, aspect, h, base: face, yaw: face, phase: Math.random() * 6 });
+}
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
 // ---------- stations ----------
 const stations: Station[] = [];
 const station = (s: Station, labelY: number) => {
   stations.push(s);
   const l = label(s.label);
   l.position.set(s.x, labelY, s.z); l.rotation.y = s.face; scene.add(l);
-  prop('guide', { h: 1.85 }, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, s.face, 0.35);
+  person('guide', 1.85, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, s.face);
 };
 
 // about: reception desk facing the entrance
@@ -561,6 +583,16 @@ function frame() {
 
   // billboards face the camera (vertical axis only)
   for (const b of billboards) b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z);
+  for (const p of people) {
+    const m = p.mesh, toCam = Math.atan2(camera.position.x - m.position.x, camera.position.z - m.position.z);
+    const close = Math.hypot(player.x - m.position.x, player.z - m.position.z) < 4.5;
+    p.yaw += wrapAngle((close ? toCam : p.base) - p.yaw) * Math.min(1, dt * 3);
+    const a = wrapAngle(toCam - p.yaw), q = Math.PI / 4;
+    const view = Math.abs(a) < q ? 'front' : Math.abs(a) > 3 * q ? 'back' : a > 0 ? 'px' : 'nx';
+    m.material = p.mats[view];
+    m.rotation.y = toCam;
+    m.scale.set(p.h * p.aspect[view], p.h * (1 + Math.sin(time * 1.6 + p.phase) * 0.006), 1);
+  }
   for (let i = 0; i < glows.length; i++) glows[i].material.opacity = 0.75 + Math.sin(time * 9 + i * 1.7) * 0.12 + Math.sin(time * 23 + i) * 0.06;
 
   // doors slide open when you come close
