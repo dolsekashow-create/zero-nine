@@ -274,7 +274,7 @@ const station = (s: Station, labelY: number) => {
 
 // work: the gallery stands first, facing the entrance, with real projects in its frames
 {
-  const W = 10.5, H = 3.94, Z = -12, T = 0.3, Y = H / 2 + 0.15; // stands on the floor
+  const W = 10.5 * 0.85, H = 3.94 * 0.85, Z = -12, T = 0.3, Y = H / 2 + 0.15; // stands on the floor
   const back = new THREE.MeshBasicMaterial({ color: '#15120d' });
   const gold = new THREE.MeshBasicMaterial({ color: '#b8922f' });
   add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, back]), 0, Y, Z);
