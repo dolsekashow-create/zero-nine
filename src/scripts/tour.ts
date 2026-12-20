@@ -272,20 +272,14 @@ const station = (s: Station, labelY: number) => {
   person('guide', 1.85, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, GUIDE_TITLES[s.id] ?? 'المرشد');
 };
 
-// about: reception desk facing the entrance
+// work: the gallery stands first, facing the entrance, with real projects in its frames
 {
-  const desk = prop('desk', { w: 3.6 }, 0, -12);
-  block(0, -12, desk.w + 0.2, desk.d + 0.2);
-  station({ id: 'about', x: 0, z: -10.2, r: 3.2, label: 'من نحن', face: 0 }, 3.7);
-  brazier(-3.4, -11.4); brazier(3.4, -11.4);
-}
-// services: frieze on the left wall
-add(plane(8, 4, mat(tex('services'))), -HALL.x + 0.05, 3.1, -8, Math.PI / 2);
-station({ id: 'services', x: -8.6, z: -8, r: 3.4, label: 'خدماتنا', face: Math.PI / 2 }, 5.6);
-// work: gallery wall with real projects in the frames
-{
-  const W = 10.5, H = 3.94;
-  add(plane(W, H, mat(tex('portfolio'))), -HALL.x + 0.05, 2.9, -22, Math.PI / 2);
+  const W = 10.5, H = 3.94, Z = -12, T = 0.3;
+  const back = new THREE.MeshBasicMaterial({ color: '#15120d' });
+  const gold = new THREE.MeshBasicMaterial({ color: '#b8922f' });
+  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, back]), 0, 2.9, Z);
+  add(plane(W, H, mat(tex('portfolio'))), 0, 2.9, Z + T / 2 + 0.01);
+  block(0, Z, W + 0.4, T + 0.3);
   const cx = [0.138, 0.317, 0.501, 0.685, 0.863];
   data.frames.forEach((src, i) => {
     const fw = 0.128 * W, fh = 0.55 * H;
@@ -296,10 +290,20 @@ station({ id: 'services', x: -8.6, z: -8, r: 3.4, label: 'خدماتنا', face:
       if (ia > fa) { t.repeat.set(fa / ia, 1); t.offset.set((1 - fa / ia) / 2, 0); } else { t.repeat.set(1, ia / fa); t.offset.set(0, 1 - ia / fa); }
     });
     t.colorSpace = THREE.SRGBColorSpace;
-    const z = -22 + (cx[i] - 0.5) * W;
-    add(plane(fw, fh, mat(t)), -HALL.x + 0.08, 2.9 + (0.5 - 0.512) * H, z, Math.PI / 2);
+    add(plane(fw, fh, mat(t)), (cx[i] - 0.5) * W, 2.9 + (0.5 - 0.512) * H, Z + T / 2 + 0.03);
   });
-  station({ id: 'work', x: -8.6, z: -22, r: 3.8, label: 'أعمالنا', face: Math.PI / 2 }, 5.6);
+  station({ id: 'work', x: 0, z: -10.2, r: 3.8, label: 'أعمالنا', face: 0 }, 5.5);
+  brazier(-6.2, -11.4); brazier(6.2, -11.4);
+}
+// services: frieze on the left wall
+add(plane(8, 4, mat(tex('services'))), -HALL.x + 0.05, 3.1, -8, Math.PI / 2);
+station({ id: 'services', x: -8.6, z: -8, r: 3.4, label: 'خدماتنا', face: Math.PI / 2 }, 5.6);
+// about: the reception desk on the left wall, where the gallery used to be
+{
+  const desk = prop('desk', { w: 3.6 }, -8.9, -22, Math.PI / 2);
+  block(-8.9, -22, desk.d + 0.2, desk.w + 0.2);
+  station({ id: 'about', x: -6.9, z: -22, r: 3.4, label: 'من نحن', face: Math.PI / 2 }, 3.9);
+  brazier(-9.6, -25); brazier(-9.6, -19);
 }
 // pricing: three altars along the right wall, each with its price
 {
