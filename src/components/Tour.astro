@@ -1,0 +1,293 @@
+---
+// Full-screen 3D tour shown over the Arabic home page on arrival.
+// The scene is src/scripts/tour.ts; each station's content is rendered here from the site data.
+// Skipped (normal site shown) when the URL has a #section, or the visitor chose the normal view this session.
+import { getCollection } from 'astro:content';
+import { getImage } from 'astro:assets';
+import site from '../data/site.json';
+import { ui, services } from '../data/i18n';
+import { phones, waLink, helloText, projectSlug, hostOf } from '../data/helpers';
+import logoMark from '../assets/brand/logo-mark.png';
+import pharaoh from '../assets/brand/pharaoh.jpg';
+
+const t = ui.ar;
+const projects = (await getCollection('projects'))
+  .filter((p) => !p.data.hidden)
+  .sort((a, b) => a.data.order - b.data.order);
+const shots = await Promise.all(
+  projects.map(async (p) => ({
+    name: p.data.name,
+    url: p.data.url,
+    slug: projectSlug(p.id),
+    thumb: (await getImage({ src: p.data.image, width: 640, format: 'webp' })).src,
+  })),
+);
+const logo = (await getImage({ src: logoMark, width: 192, format: 'webp' })).src;
+const pharaohImg = (await getImage({ src: pharaoh, width: 520, format: 'webp' })).src;
+const fmt = (n: string) => Number(n).toLocaleString('en-US');
+const sceneData = {
+  frames: shots.slice(0, 5).map((s) => s.thumb),
+  packages: site.packages.map((p) => ({ name: p.name_ar, price: fmt(p.price), featured: p.featured })),
+};
+---
+<script is:inline>
+  (function () {
+    var skip = location.hash || /[?&]site\b/.test(location.search);
+    try { skip = skip || sessionStorage.getItem('tz-skip') === '1'; } catch (e) {}
+    if (!skip) document.documentElement.classList.add('tour-on');
+  })();
+</script>
+
+<div class="tz" id="tz" aria-label="جولة ثلاثية الأبعاد داخل مقر زيرو-ناين">
+  <canvas id="tz-scene"></canvas>
+
+  <header class="tz-bar">
+    <span class="tz-brand"><img src={logo} alt="" width="40" height="40" /><span>زيرو-ناين</span></span>
+    <div class="tz-actions">
+      <button class="tz-chip" id="tz-help" type="button">التحكم</button>
+      <button class="tz-chip" id="tz-exit" type="button">الموقع العادي</button>
+    </div>
+  </header>
+
+  <!-- loader: logo + progress, then the entry animation starts by itself -->
+  <div class="tz-loader" id="tz-loader">
+    <img src={logo} alt="Zero-Nine" width="120" height="120" />
+    <p>بنجهّزلك المقر…</p>
+    <div class="tz-progress" aria-hidden="true"><i id="tz-progress"></i></div>
+  </div>
+
+  <div class="tz-toast" id="tz-toast" hidden>
+    <ul class="tz-keys tz-desk">
+      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> للمشي</li>
+      <li>الماوس للّف (اضغط على الشاشة)</li>
+      <li><kbd>E</kbd> للكلام مع المرشد</li>
+    </ul>
+    <ul class="tz-keys tz-touch">
+      <li>الدايرة على الشمال للمشي</li>
+      <li>اسحب على الشاشة للّف</li>
+      <li>«اتكلم» لما تقرّب من أي ركن</li>
+    </ul>
+  </div>
+  <p class="tz-skip" id="tz-skipnote" hidden>اضغط في أي مكان للتخطي</p>
+
+  <div class="tz-hint" id="tz-hint" hidden></div>
+  <div class="tz-stick" id="tz-stick" hidden><i></i></div>
+  <button class="tz-talk" id="tz-talk" type="button" hidden>اتكلم</button>
+  <nav class="tz-map" id="tz-map" aria-label="أقسام المقر">
+    <button type="button" data-go="about">من نحن</button>
+    <button type="button" data-go="services">خدماتنا</button>
+    <button type="button" data-go="work">أعمالنا</button>
+    <button type="button" data-go="pricing">الباقات</button>
+    <button type="button" data-go="contact">تواصل</button>
+  </nav>
+
+  <div class="tz-dialog" id="tz-dialog" hidden>
+    <div class="tz-card" role="dialog" aria-modal="true" aria-labelledby="tz-title">
+      <div class="tz-speech">
+        <img src="/tour/guide.webp" alt="" class="tz-face" width="64" height="64" />
+        <p id="tz-say"></p>
+      </div>
+      <button class="tz-close" id="tz-close" type="button" aria-label="إغلاق">✕</button>
+      <h2 id="tz-title"></h2>
+      <div id="tz-body"></div>
+    </div>
+  </div>
+
+  <div hidden>
+    <template data-station="about" data-title="من نحن" data-say={`أهلاً بيك في زيرو-ناين! ${t.aboutBody[0]}`}>
+      <div class="tz-about">
+        <img src={pharaohImg} alt="" loading="lazy" />
+        <div>
+          <h3>{t.aboutTitle}</h3>
+          {t.aboutBody.map((p) => <p>{p}</p>)}
+          <ul class="tz-stats">
+            {site.stats.map((s) => <li><b class="gold-text">{s.value}{s.suffix}</b><span>{s.label_ar}</span></li>)}
+          </ul>
+        </div>
+      </div>
+    </template>
+
+    <template data-station="services" data-title={t.servicesTitle} data-say="دي كل الخدمات اللي بنقدمها. اختار اللي محتاجه وكلّمنا عليه على طول.">
+      <ul class="tz-grid">
+        {services.map((s) => (
+          <li class="tz-box">
+            <h3>{s.ar[0]}</h3>
+            <p>{s.ar[1]}</p>
+            <a href={waLink(t.askAbout(s.ar[0]))} target="_blank" rel="noopener">اسأل عنها واتساب ←</a>
+          </li>
+        ))}
+      </ul>
+    </template>
+
+    <template data-station="work" data-title={t.workTitle} data-say={`ده معرض أعمالنا. سلّمنا أكتر من ${site.stats[0].value} مشروع، ودي عيّنة منهم. اضغط على أي مشروع وشوفه مباشرة.`}>
+      <ul class="tz-works">
+        {shots.map((s) => (
+          <li>
+            <a href={`/work/${s.slug}/`}>
+              <img src={s.thumb} alt={s.name} loading="lazy" />
+              <b>{s.name}</b>
+              <small>{hostOf(s.url)}</small>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </template>
+
+    <template data-station="pricing" data-title="باقاتنا" data-say="عندنا 3 باقات تناسب كل نشاط. كلهم فيهم دعم فني مجاني وملكية كاملة للكود.">
+      <ul class="tz-packs">
+        {site.packages.map((p) => (
+          <li class:list={['tz-pack', { featured: p.featured }]}>
+            {p.featured && <span class="tz-badge">الأكثر طلباً</span>}
+            <h3>{p.name_ar}</h3>
+            <p class="tz-dim">{p.note_ar}</p>
+            <p class="tz-price"><b class="gold-text">{fmt(p.price)}</b> ج.م <s>{fmt(p.oldPrice)}</s></p>
+            <p class="tz-dim">{p.delivery_ar}</p>
+            <ul>{p.features_ar.map((f) => <li>{f}</li>)}</ul>
+            <a class="btn btn-gold" href={waLink(`السلام عليكم، عايز باقة ${p.name_ar}.`)} target="_blank" rel="noopener">اطلب الباقة</a>
+          </li>
+        ))}
+      </ul>
+    </template>
+
+    <template data-station="contact" data-title={t.contactTitle} data-say="تقدر تكلمنا واتساب أو تتصل بينا على أي رقم من دول، وهنرد عليك في أسرع وقت.">
+      <ul class="tz-phones">
+        {phones.map((p, i) => (
+          <li>
+            <small>واتساب · {t.line(i + 1)}</small>
+            <b class="tz-ltr">{p.display}</b>
+            <div class="tz-row">
+              <a class="btn btn-gold" href={waLink(helloText('ar'), p.wa)} target="_blank" rel="noopener">واتساب</a>
+              <a class="btn btn-ghost" href={`tel:+${p.wa}`}>اتصال</a>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p class="tz-dim tz-meta">{site.contact.city_ar} · {site.contact.hours_ar}</p>
+    </template>
+
+    <template data-station="gate" data-title="ابدأ مشروعك" data-say="وصلت لبوابة المعبد! جاهز نبدأ مشروعك؟ ابعتلنا فكرتك ونرد عليك بعرض سعر.">
+      <div class="tz-cta">
+        <p class="tz-dim">{site.hero.sub_ar}</p>
+        <a class="btn btn-gold" href={waLink(helloText('ar'))} target="_blank" rel="noopener">ابدأ مشروعك واتساب</a>
+        <a class="btn btn-ghost" href="/#calculator" data-tz-leave>احسب سعر مشروعك</a>
+      </div>
+    </template>
+  </div>
+
+  <script type="application/json" id="tz-data" set:html={JSON.stringify(sceneData)} />
+</div>
+
+<script>
+  // three.js is only downloaded when the tour is actually shown
+  if (document.documentElement.classList.contains('tour-on')) import('../scripts/tour');
+</script>
+
+<style is:global>
+  .tz { display: none; }
+  html.tour-on, html.tour-on body { overflow: hidden; height: 100%; }
+  html.tour-on .tz {
+    display: block; position: fixed; inset: 0; z-index: 1000; background: var(--bg-1); color: var(--text);
+    font-family: var(--body); line-height: 1.7; user-select: none; -webkit-user-select: none; touch-action: none;
+    overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
+  }
+  .tz h2, .tz h3 { font-family: var(--display); }
+  #tz-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tz kbd { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 5px; margin-inline-end: 3px; border: 1px solid var(--line-strong); border-radius: 6px; font: 700 .78rem var(--body); color: var(--gold-2); background: rgba(212,175,55,.06); }
+  .tz-ltr { direction: ltr; unicode-bidi: isolate; }
+  .tz-dim { color: var(--text-dim); }
+
+  .tz-bar { position: absolute; inset: 0 0 auto; z-index: 5; display: flex; align-items: center; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 14px 10px; background: linear-gradient(rgba(10,9,7,.85), transparent); }
+  .tz-brand { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 700; color: var(--gold-2); }
+  .tz-brand img { width: 40px; height: 40px; object-fit: contain; }
+  .tz-actions { display: flex; gap: 8px; }
+  .tz-chip { padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: .9rem; color: var(--gold-2); background: rgba(10,9,7,.6); backdrop-filter: blur(6px); }
+
+  .tz-loader { position: absolute; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 16px; background: radial-gradient(60vw 50vw at 50% 30%, rgba(212,175,55,.14), transparent 60%), var(--bg-1); transition: opacity .8s; }
+  .tz-loader img { width: 120px; height: 120px; object-fit: contain; animation: tz-breathe 2.4s ease-in-out infinite; }
+  .tz-loader p { color: var(--text-dim); }
+  .tz-loader.gone { opacity: 0; pointer-events: none; }
+  @keyframes tz-breathe { 50% { transform: scale(1.06); filter: drop-shadow(0 0 24px rgba(244,212,124,.45)); } }
+  .tz-progress { width: 220px; height: 4px; border-radius: 4px; background: rgba(212,175,55,.12); overflow: hidden; }
+  .tz-progress i { display: block; height: 100%; width: 0; background: var(--gold-grad); transition: width .2s; }
+
+  .tz-toast { position: absolute; z-index: 6; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 18px; border: 1px solid var(--line-strong); border-radius: 16px; background: rgba(10,9,7,.8); backdrop-filter: blur(6px); transition: opacity .6s; }
+  .tz-toast.fade { opacity: 0; }
+  .tz-keys { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; color: var(--text-dim); font-size: .9rem; }
+  .tz-keys.tz-touch { display: none; }
+  .tz-is-touch .tz-keys.tz-touch { display: flex; }
+  .tz-is-touch .tz-keys.tz-desk, .tz-is-touch #tz-help { display: none; }
+  .tz-is-touch .tz-toast { bottom: 130px; width: max-content; max-width: 88vw; }
+  .tz-skip { position: absolute; z-index: 6; left: 50%; bottom: 24px; transform: translateX(-50%); margin: 0; color: var(--text-dim); font-size: .85rem; }
+
+  .tz-hint { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%); z-index: 6; padding: 8px 18px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(10,9,7,.75); color: var(--gold-2); font-weight: 700; white-space: nowrap; pointer-events: none; animation: tz-pulse 1.6s infinite; }
+  @keyframes tz-pulse { 50% { box-shadow: 0 0 24px -4px rgba(244,212,124,.6); } }
+  .tz-stick { position: fixed; z-index: 6; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid var(--line-strong); background: rgba(212,175,55,.08); pointer-events: none; }
+  .tz-stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: var(--gold-grad); opacity: .85; }
+  .tz-talk { position: absolute; z-index: 7; right: max(18px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); width: 84px; height: 84px; border-radius: 50%; background: var(--gold-grad); color: #1a1306; font-weight: 800; font-size: 1.05rem; box-shadow: 0 8px 30px -6px rgba(212,175,55,.7); }
+
+  .tz-map { position: absolute; z-index: 5; top: 64px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: 96vw; }
+  .tz-map button { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(10,9,7,.55); font-size: .82rem; color: var(--text-dim); backdrop-filter: blur(6px); }
+  .tz-map button.near { color: #1a1306; background: var(--gold-grad); border-color: transparent; }
+
+  .tz-dialog { position: absolute; inset: 0; z-index: 10; display: grid; place-items: end center; padding: 12px; background: rgba(5,4,3,.45); }
+  .tz-dialog[hidden] { display: none; }
+  .tz-card { position: relative; width: min(980px, 100%); max-height: min(82vh, 820px); overflow: auto; padding: 18px 18px 22px; border: 1px solid var(--line-strong); border-radius: 22px; background: rgba(14,12,9,.97); box-shadow: 0 -10px 60px -20px rgba(212,175,55,.35); user-select: text; -webkit-user-select: text; touch-action: pan-y; animation: tz-rise .35s cubic-bezier(.22,1,.36,1); }
+  @keyframes tz-rise { from { transform: translateY(30px); opacity: 0; } }
+  .tz-speech { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin-bottom: 14px; border-radius: 16px; background: rgba(212,175,55,.07); border: 1px solid var(--line); }
+  .tz-face { width: 64px; height: 64px; object-fit: cover; object-position: top; border-radius: 50%; border: 2px solid var(--gold-1); background: var(--bg-3); flex: none; }
+  .tz-speech p { min-height: 3.4em; margin: 0; }
+  .tz-close { position: absolute; top: 10px; left: 10px; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line-strong); color: var(--gold-2); background: var(--bg-2); }
+  .tz-card h2 { font-size: clamp(1.4rem, 4vw, 2rem); margin: 0 0 12px; color: var(--gold-2); }
+  .tz-card ul { margin: 0; }
+
+  .tz-about { display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: start; }
+  .tz-about img { width: 100%; border-radius: 16px; border: 1px solid var(--line); }
+  .tz-about h3 { font-size: 1.3rem; margin-bottom: 8px; }
+  .tz-about p { color: var(--text-dim); margin-bottom: 8px; }
+  .tz-stats { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px !important; }
+  .tz-stats li { text-align: center; padding: 10px 4px; border: 1px solid var(--line); border-radius: 14px; }
+  .tz-stats b { display: block; font: 700 1.5rem var(--display); }
+  .tz-stats span { font-size: .8rem; color: var(--text-dim); }
+
+  .tz-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .tz-box { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: rgba(212,175,55,.03); }
+  .tz-box h3 { color: var(--gold-2); margin-bottom: 6px; font-size: 1.15rem; }
+  .tz-box p { color: var(--text-dim); font-size: .95rem; }
+  .tz-box a { display: inline-block; margin-top: 8px; color: var(--gold-2); font-weight: 700; font-size: .9rem; }
+
+  .tz-works { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+  .tz-works a { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 14px; transition: border-color .3s; }
+  .tz-works a:hover { border-color: var(--gold-2); }
+  .tz-works img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 10px; }
+  .tz-works small { color: var(--text-dim); direction: ltr; text-align: end; }
+
+  .tz-packs { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding-top: 8px !important; }
+  .tz-pack { position: relative; display: grid; gap: 6px; align-content: start; padding: 18px; border: 1px solid var(--line); border-radius: 18px; }
+  .tz-pack.featured { border-color: var(--gold-1); background: rgba(212,175,55,.06); }
+  .tz-badge { position: absolute; top: -12px; right: 16px; padding: 2px 12px; border-radius: 999px; background: var(--gold-grad); color: #1a1306; font-size: .8rem; font-weight: 800; }
+  .tz-pack h3 { font-size: 1.4rem; }
+  .tz-pack p { margin: 0; font-size: .92rem; }
+  .tz-price b { font: 700 2rem var(--display); }
+  .tz-price s { color: var(--text-dim); font-size: .9rem; margin-inline-start: 6px; }
+  .tz-pack ul { padding-inline-start: 18px; color: var(--text-dim); font-size: .92rem; margin-bottom: 8px; }
+  .tz-pack li::marker { color: var(--gold-1); }
+
+  .tz-phones { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .tz-phones li { display: grid; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; }
+  .tz-phones small { color: var(--text-dim); }
+  .tz-phones b { font: 700 1.6rem var(--display); color: var(--gold-2); text-align: start; }
+  .tz-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tz-meta { margin-top: 12px; }
+  .tz-cta { display: grid; gap: 12px; justify-items: start; }
+
+  @media (max-width: 640px) {
+    .tz-about { grid-template-columns: 1fr; }
+    .tz-about img { max-height: 200px; object-fit: cover; object-position: top; }
+    .tz-stats { grid-template-columns: repeat(2, 1fr); }
+    .tz-map { top: 58px; }
+    .tz-map button { font-size: .75rem; padding: 3px 9px; }
+    .tz-dialog { padding: 0; }
+    .tz-card { border-radius: 22px 22px 0 0; max-height: 86vh; }
+    .tz-hint { bottom: 140px; }
+  }
+</style>

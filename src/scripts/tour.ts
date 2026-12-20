@@ -5,12 +5,12 @@ import * as THREE from 'three';
 type Station = { id: string; x: number; z: number; r: number; label: string; face: number };
 type Data = { frames: string[]; packages: { name: string; price: string; featured: boolean }[] };
 
-const data: Data = JSON.parse(document.getElementById('tour-data')!.textContent || '{}');
+const data: Data = JSON.parse(document.getElementById('tz-data')!.textContent || '{}');
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-document.documentElement.classList.toggle('is-touch', isTouch);
+document.documentElement.classList.toggle('tz-is-touch', isTouch);
 
 // ---------- renderer / scene ----------
-const canvas = document.getElementById('scene') as HTMLCanvasElement;
+const canvas = document.getElementById('tz-scene') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isTouch, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -21,10 +21,9 @@ const camera = new THREE.PerspectiveCamera(isTouch ? 70 : 62, 1, 0.1, 250);
 
 // ---------- loading ----------
 const manager = new THREE.LoadingManager();
-const bar = document.getElementById('progress-bar')!;
-const enterBtn = document.getElementById('enter-btn') as HTMLButtonElement;
+const bar = document.getElementById('tz-progress')!;
 manager.onProgress = (_u, done, total) => { bar.style.width = `${(done / total) * 100}%`; };
-manager.onLoad = () => { enterBtn.disabled = false; enterBtn.textContent = 'ادخل المقر'; };
+manager.onLoad = () => startIntro();
 const loader = new THREE.TextureLoader(manager);
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 const tex = (name: string, repeat?: [number, number]) => {
@@ -278,6 +277,7 @@ const keys = new Set<string>();
 let paused = true; // until the intro is dismissed
 let dialogOpen = false;
 addEventListener('keydown', (e) => {
+  if (!running) return;
   if (dialogOpen) { if (e.key === 'Escape') closeDialog(); return; }
   const k = e.code;
   keys.add(k);
@@ -306,7 +306,7 @@ if (!isTouch) {
 }
 
 // touch: left half = joystick, right half = look
-const stickEl = document.getElementById('stick')!;
+const stickEl = document.getElementById('tz-stick')!;
 const knob = stickEl.firstElementChild as HTMLElement;
 const stick = { id: -1, ox: 0, oy: 0, x: 0, y: 0 };
 const lookTouch = { id: -1, x: 0, y: 0 };
@@ -342,13 +342,13 @@ canvas.addEventListener('touchend', endTouch);
 canvas.addEventListener('touchcancel', endTouch);
 
 // ---------- HUD / dialog ----------
-const hint = document.getElementById('hint')!;
-const talkBtn = document.getElementById('talk-btn') as HTMLButtonElement;
-const dialog = document.getElementById('dialog')!;
-const dTitle = document.getElementById('dialog-title')!;
-const dBody = document.getElementById('dialog-body')!;
-const speech = document.getElementById('speech-text')!;
-const mapBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#minimap button'));
+const hint = document.getElementById('tz-hint')!;
+const talkBtn = document.getElementById('tz-talk') as HTMLButtonElement;
+const dialog = document.getElementById('tz-dialog')!;
+const dTitle = document.getElementById('tz-title')!;
+const dBody = document.getElementById('tz-body')!;
+const speech = document.getElementById('tz-say')!;
+const mapBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#tz-map button'));
 let near: Station | null = null;
 let typing = 0;
 
@@ -360,7 +360,7 @@ function openDialog(id: string) {
   dTitle.textContent = tpl.dataset.title || '';
   dBody.replaceChildren(tpl.content.cloneNode(true));
   dialog.hidden = false; talkBtn.hidden = true; hint.hidden = true;
-  (dialog.querySelector('.dialog-card') as HTMLElement).scrollTop = 0;
+  (dialog.querySelector('.tz-card') as HTMLElement).scrollTop = 0;
   // the guide "speaks": typewriter
   const say = tpl.dataset.say || '';
   clearInterval(typing); speech.textContent = '';
@@ -371,7 +371,7 @@ function closeDialog() {
   dialog.hidden = true; dialogOpen = false; clearInterval(typing);
   near = null; // re-show the prompt on the next frame
 }
-document.getElementById('dialog-close')!.addEventListener('click', closeDialog);
+document.getElementById('tz-close')!.addEventListener('click', closeDialog);
 dialog.addEventListener('click', (e) => { if (e.target === dialog) closeDialog(); });
 talkBtn.addEventListener('click', () => near && openDialog(near.id));
 
@@ -381,17 +381,53 @@ for (const b of mapBtns) b.addEventListener('click', () => {
   // stand a step back from the station, looking at it
   player.x = s.x + Math.sin(s.face) * 1.2; player.z = s.z + Math.cos(s.face) * 1.2;
   player.yaw = s.face; player.pitch = -0.12;
-  if (intro.classList.contains('gone')) paused = false;
+  if (cine.phase < 2) endIntro();
   b.blur();
 });
 
-const intro = document.getElementById('intro')!;
-const showIntro = () => { intro.classList.remove('gone'); paused = true; };
-enterBtn.addEventListener('click', () => {
-  intro.classList.add('gone'); paused = false;
-  if (!isTouch) lockPointer();
-});
-document.getElementById('help-btn')!.addEventListener('click', () => { enterBtn.textContent = 'كمّل الجولة'; showIntro(); });
+// ---------- entry animation ----------
+// phase 0: camera glides from the desert to the gate; phase 1: the hero walks in to reception; phase 2: free play
+const loaderEl = document.getElementById('tz-loader')!;
+const toast = document.getElementById('tz-toast')!;
+const skipNote = document.getElementById('tz-skipnote')!;
+const cine = { phase: -1, t: 0 };
+const START_Z = 9, WALK_TO = -7.6;
+const camFrom = new THREE.Vector3(0, 14, 46), lookFrom = new THREE.Vector3(0, 6, 0);
+function startIntro() {
+  loaderEl.classList.add('gone');
+  player.x = doorMid; player.z = START_Z; player.yaw = 0; player.pitch = -0.12;
+  cine.phase = 0; cine.t = performance.now(); paused = true;
+  skipNote.hidden = false;
+}
+let toastTimer = 0;
+function showToast(ms = 6000) {
+  toast.hidden = false; toast.classList.remove('fade');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { toast.classList.add('fade'); setTimeout(() => (toast.hidden = true), 700); }, ms);
+}
+function endIntro() {
+  if (cine.phase === 2) return;
+  if (cine.phase < 1 || player.z > WALK_TO) { player.x = doorMid; player.z = WALK_TO; player.yaw = 0; }
+  cine.phase = 2; paused = false; camInit = false; skipNote.hidden = true;
+  showToast();
+}
+const skipIntro = () => { if (cine.phase === 0 || cine.phase === 1) endIntro(); };
+addEventListener('keydown', skipIntro);
+canvas.addEventListener('pointerdown', skipIntro);
+document.getElementById('tz-help')!.addEventListener('click', () => showToast(8000));
+
+// leave the tour for the normal site (remembered for this visit)
+let running = true;
+function leave() {
+  running = false; closeDialog();
+  if (document.pointerLockElement) document.exitPointerLock();
+  try { sessionStorage.setItem('tz-skip', '1'); } catch { /* private mode */ }
+  document.documentElement.classList.remove('tour-on');
+  renderer.dispose();
+}
+document.getElementById('tz-exit')!.addEventListener('click', leave);
+document.querySelectorAll('[data-tz-leave]').forEach((a) => a.addEventListener('click', leave));
+dBody.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-tz-leave]')) leave(); });
 
 // ---------- loop ----------
 function resize() {
@@ -412,6 +448,7 @@ function frame() {
 
   // movement intent (forward = away from camera)
   let fwd = 0, strafe = 0, turn = 0;
+  if (cine.phase === 1) { fwd = 1; if (player.z <= WALK_TO) endIntro(); }
   if (!paused && !dialogOpen) {
     if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 1;
@@ -463,8 +500,16 @@ function frame() {
   const camY = THREE.MathUtils.clamp(1.7 - Math.sin(player.pitch) * dist + 0.6, 0.6, inside ? HALL.h - 0.4 : 20);
   const want = new THREE.Vector3(player.x + bx * dist * Math.cos(player.pitch), camY, player.z + bz * dist * Math.cos(player.pitch));
   const lookAt = new THREE.Vector3(player.x, 1.45, player.z);
-  if (!camInit) { camPos.copy(want); camTarget.copy(lookAt); camInit = true; }
-  camPos.lerp(want, Math.min(1, dt * 9)); camTarget.lerp(lookAt, Math.min(1, dt * 12));
+  if (cine.phase === 0) {
+    // fly from the desert to just behind the hero at the gate
+    const p = Math.min(1, (performance.now() - cine.t) / 4200);
+    const k = 1 - Math.pow(1 - p, 3);
+    camPos.lerpVectors(camFrom, want, k); camTarget.lerpVectors(lookFrom, lookAt, k);
+    if (p >= 1) { cine.phase = 1; camInit = true; }
+  } else {
+    if (!camInit) { camPos.copy(want); camTarget.copy(lookAt); camInit = true; }
+    camPos.lerp(want, Math.min(1, dt * 9)); camTarget.lerp(lookAt, Math.min(1, dt * 12));
+  }
   camera.position.copy(camPos); camera.lookAt(camTarget);
 
   // billboards face the camera (vertical axis only)
@@ -489,6 +534,7 @@ function frame() {
     } else { talkBtn.hidden = true; hint.hidden = true; }
   }
 
+  if (!running) return;
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

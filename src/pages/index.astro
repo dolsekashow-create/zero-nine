@@ -1,6 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import Home from '../components/Home.astro';
+import Tour from '../components/Tour.astro';
 import { homeFaq } from '../data/faqLd';
 ---
-<Layout lang="ar" jsonLd={[homeFaq('ar')]}><Home lang="ar" /></Layout>
+<Layout lang="ar" jsonLd={[homeFaq('ar')]}><Tour /><Home lang="ar" /></Layout>
