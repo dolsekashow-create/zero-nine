@@ -12,8 +12,12 @@ document.documentElement.classList.toggle('tz-is-touch', isTouch);
 
 // ---------- renderer / scene ----------
 const canvas = document.getElementById('tz-scene') as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isTouch, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+// Sharp on phones too: smoothed edges and the screen's real resolution (up to 2x). If a phone
+// cannot keep up, the resolution steps down a little at a time (see frame()).
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const PR_STEPS = [2, 1.75, 1.5, 1.25, 1].filter((p) => p <= Math.max(1, devicePixelRatio));
+let prStep = 0;
+renderer.setPixelRatio(PR_STEPS[0]);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0907');
@@ -35,7 +39,9 @@ const tex = (name: string, repeat?: [number, number]) => {
   return t;
 };
 // Art is pre-lit, so unlit materials look right and cost almost nothing.
-const mat = (map: THREE.Texture, o: THREE.MeshBasicMaterialParameters = {}) => new THREE.MeshBasicMaterial({ map, ...o });
+// cut-out pictures (people, statues, the facade) get soft smoothed edges instead of jagged ones
+const mat = (map: THREE.Texture, o: THREE.MeshBasicMaterialParameters = {}) =>
+  new THREE.MeshBasicMaterial(o.alphaTest ? { map, ...o, transparent: false, alphaTest: 0.04, alphaToCoverage: true } : { map, ...o });
 
 const plane = (w: number, h: number, m: THREE.Material) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
 const add = <T extends THREE.Object3D>(o: T, x = 0, y = 0, z = 0, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; scene.add(o); return o; };
@@ -526,8 +532,17 @@ addEventListener('resize', resize); resize();
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camTarget = new THREE.Vector3();
 
+let slowFrames = 0, sampled = 0;
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
+  // frame-rate guard: if most recent frames are slower than ~40 fps, render a little less sharp
+  if (!document.hidden && raw < 0.5) {
+    sampled++; if (raw > 1 / 40) slowFrames++;
+    if (sampled >= 90) {
+      if (slowFrames > 45 && prStep < PR_STEPS.length - 1) { renderer.setPixelRatio(PR_STEPS[++prStep]); resize(); }
+      sampled = slowFrames = 0;
+    }
+  }
   const time = clock.elapsedTime;
 
   // movement intent (forward = away from camera)
