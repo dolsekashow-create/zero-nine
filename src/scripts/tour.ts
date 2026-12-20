@@ -152,7 +152,7 @@ const propGeos: Record<string, THREE.BufferGeometry> = {};
 const propMats: Record<string, THREE.ShaderMaterial> = {};
 // name tags over the props, created once the label helper below exists
 const tags: { text: string; x: number; y: number; z: number }[] = [];
-const TAG_NAMES: Record<string, string> = { guide: 'المرشد', desk: 'مكتب الاستقبال' };
+const TAG_NAMES: Record<string, string> = { guide: 'المرشد' };
 
 const paintVert = `
   varying vec3 vP; varying vec3 vN;
