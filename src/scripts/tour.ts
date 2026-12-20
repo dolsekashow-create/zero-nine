@@ -55,6 +55,9 @@ const doorMid = (DOOR.x0 + DOOR.x1) / 2;
   const t = tex('sky'); t.wrapS = THREE.RepeatWrapping; t.repeat.set(3, 1);
   const sky = new THREE.Mesh(new THREE.CylinderGeometry(120, 120, 130, 48, 1, true), mat(t, { side: THREE.BackSide, fog: false }));
   add(sky, 0, 65 - 0.4 * 130 + 1, 0); // the picture's horizon sits on the ground line
+  // the open top of the sky: the starry zenith picture, seen from below
+  const top = new THREE.Mesh(new THREE.CircleGeometry(120, 48), mat(tex('sky-top', [2, 2]), { fog: false }));
+  top.rotation.x = Math.PI / 2; add(top, 0, sky.position.y + 65, 0);
 }
 // courtyard ground + path
 add(new THREE.Mesh(new THREE.CircleGeometry(119, 64), mat(tex('sand', [40, 40]), { color: '#8a6a48' })), 0, -0.02, 0).rotation.x = -Math.PI / 2;
@@ -88,7 +91,7 @@ let doorOpen = 0;
   const W = HALL.x * 2, D = -HALL.z0;
   const floor = plane(W, D, mat(tex('floor', [W / 4, D / 4]), { color: '#8a8070' }));
   floor.rotation.x = -Math.PI / 2; add(floor, 0, 0.001, HALL.z0 / 2);
-  const ceil = plane(W, D, new THREE.MeshBasicMaterial({ color: '#0d0b08' }));
+  const ceil = plane(W, D, mat(tex('ceiling', [W / 5.5, D / 5.5]), { color: '#d8d0c0' }));
   ceil.rotation.x = Math.PI / 2; add(ceil, 0, HALL.h, HALL.z0 / 2);
   const wm = mat(tex('wall', [D / 4.5, HALL.h / 3]), { color: '#b0a690' });
   add(plane(D, HALL.h, wm), -HALL.x, HALL.h / 2, HALL.z0 / 2, Math.PI / 2);
