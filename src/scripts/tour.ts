@@ -278,15 +278,12 @@ station({ id: 'services', x: -8.6, z: -8, r: 3.4, label: 'خدماتنا', face:
 }
 // pricing: three altars along the right wall, each with its price
 {
-  const at = tex('altar');
-  const side = new THREE.MeshBasicMaterial({ color: '#15120d' });
-  const gold = new THREE.MeshBasicMaterial({ color: '#c9a23a' });
   data.packages.forEach((p, i) => {
     const z = -4.5 - i * 3.5;
-    const altar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 1.2), [side, side, gold, side, mat(at), side]);
-    add(altar, 8.8, 0.6, z, -Math.PI / 2); block(8.8, z, 1.4, 2.6);
+    const altar = prop('altar', { w: 2 }, 8.8, z, -Math.PI / 2);
+    block(8.8, z, altar.d + 0.2, altar.w + 0.2);
     const l = label(p.name, `${p.price} ج.م`, p.featured ? 2.8 : 2.4);
-    l.position.set(8.8, p.featured ? 2.4 : 2.2, z); l.rotation.y = -Math.PI / 2; scene.add(l);
+    l.position.set(8.8, altar.h + (p.featured ? 0.95 : 0.8), z); l.rotation.y = -Math.PI / 2; scene.add(l);
   });
   add(plane(10, 2.5, mat(tex('column'))), HALL.x - 0.05, 4.6, -8, -Math.PI / 2);
   station({ id: 'pricing', x: 6.6, z: -8, r: 4, label: 'الباقات', face: -Math.PI / 2 }, 6.4);

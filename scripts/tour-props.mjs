@@ -19,7 +19,8 @@ fs.mkdirSync(out, { recursive: true });
 const sheets = {
   anubis: { file: 'anubis-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.6 },
   brazier: { file: 'brazier-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 640, round: 2 },
-  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.2, rows: 120 },
+  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.2, rows: 120, limbs: 1.15 },
+  altar: { file: 'altar-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 520, round: 10, rows: 40 },
   desk: { file: 'desk-sheet', order: ['front', 'back', 'nx', 'px', 'top'], h: 520, round: 10, rows: 48 },
 };
 const find = (base) => fs.readdirSync(src).find((f) => path.parse(f).name === base);
@@ -120,7 +121,7 @@ for (const [name, cfg] of Object.entries(sheets)) {
       .webp({ quality: 82 }).toFile(path.join(out, `${name}-${face}.webp`));
   }
   // carve the body and save it as a small binary: positions (uint16 xyz) then triangle indices
-  const m = sculpt(faces, { rows: cfg.rows ?? 96, round: cfg.round ?? 2.4 });
+  const m = sculpt(faces, { rows: cfg.rows ?? 96, round: cfg.round ?? 2.4, limbs: cfg.limbs ?? 0 });
   // positions quantised to 16 bits per axis inside the bounding box (half the size, no visible loss)
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let v = 0; v < m.positions.length; v += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], m.positions[v + c]); hi[c] = Math.max(hi[c], m.positions[v + c]); }

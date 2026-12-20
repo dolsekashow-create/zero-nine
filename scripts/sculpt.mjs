@@ -4,8 +4,10 @@
 // and relaxed so it reads as one carved piece. Units: height = 1, the object faces +z.
 //
 // views: { front, back?, px?, nx? } each { w, h, mask: Uint8Array (1 = solid), row-major, top row first }
-// opts:  { rows: grid cells over the height, round: superellipse power (2 = round, 8+ = boxy) }
-export function sculpt(views, { rows = 96, round = 2.4 } = {}) {
+// opts:  { rows: grid cells over the height, round: superellipse power (2 = round, 8+ = boxy),
+//          limbs: if > 0, a part seen narrow from the front (an arm held out) is no deeper than
+//          limbs × its width, instead of taking the whole body's depth from the side view }
+export function sculpt(views, { rows = 96, round = 2.4, limbs = 0 } = {}) {
   const F = views.front, S = views.px || views.nx;
   const W = F.w / F.h, D = S.w / S.h;
   const s = 1 / rows; // cell size
@@ -52,7 +54,9 @@ export function sculpt(views, { rows = 96, round = 2.4 } = {}) {
     let f = -0.6;
     if (a && c) {
       const ux = Math.abs((2 * X(i) - a[0] - a[1]) / (a[1] - a[0]));
-      const uz = Math.abs((2 * Z(k) - c[0] - c[1]) / (c[1] - c[0]));
+      let zc = (c[0] + c[1]) / 2, zh = (c[1] - c[0]) / 2;
+      if (limbs) zh = Math.min(zh, ((a[1] - a[0]) / 2) * limbs);
+      const uz = Math.abs((Z(k) - zc) / zh);
       f = 1 - (round >= 8 ? Math.max(ux, uz) : Math.pow(Math.pow(ux, round) + Math.pow(uz, round), 1 / round));
     }
     field[id(i, j, k)] = f;
