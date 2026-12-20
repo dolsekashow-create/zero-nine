@@ -1,6 +1,7 @@
 // Zero-Nine 3D tour: a lightweight walk-through built only from flat boxes/planes wearing images.
 // Layout (metres, y up): the facade stands on z = 0, the courtyard is z > 0, the hall is z < 0.
 import * as THREE from 'three';
+import propInfo from '../data/tour-props.json';
 
 type Station = { id: string; x: number; z: number; r: number; label: string; face: number };
 type Data = { frames: string[]; packages: { name: string; price: string; featured: boolean }[] };
@@ -16,7 +17,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0907');
-scene.fog = new THREE.Fog('#0a0907', 18, 70);
+scene.fog = new THREE.Fog('#2b1d10', 30, 115);
 const camera = new THREE.PerspectiveCamera(isTouch ? 70 : 62, 1, 0.1, 250);
 
 // ---------- loading ----------
@@ -53,10 +54,10 @@ const doorMid = (DOOR.x0 + DOOR.x1) / 2;
 {
   const t = tex('sky'); t.wrapS = THREE.RepeatWrapping; t.repeat.set(3, 1);
   const sky = new THREE.Mesh(new THREE.CylinderGeometry(120, 120, 130, 48, 1, true), mat(t, { side: THREE.BackSide, fog: false }));
-  add(sky, 0, 40, 0);
+  add(sky, 0, 65 - 0.4 * 130 + 1, 0); // the picture's horizon sits on the ground line
 }
 // courtyard ground + path
-add(new THREE.Mesh(new THREE.CircleGeometry(110, 48), new THREE.MeshBasicMaterial({ color: '#3a2c18', fog: false })), 0, -0.02, 0).rotation.x = -Math.PI / 2;
+add(new THREE.Mesh(new THREE.CircleGeometry(119, 64), mat(tex('sand', [40, 40]), { color: '#8a6a48' })), 0, -0.02, 0).rotation.x = -Math.PI / 2;
 {
   const path = plane(5, 26, mat(tex('floor', [2, 10]), { color: '#8a8070' }));
   path.rotation.x = -Math.PI / 2; add(path, doorMid, 0, 13);
@@ -133,15 +134,38 @@ const glowTex = (() => {
   g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
 })();
+// solid props: a box wearing one picture per side (cut from the multi-view sheets)
+type Face = 'front' | 'back' | 'px' | 'nx' | 'top';
+const PROPS = propInfo as Record<string, Partial<Record<Face, [number, number]>>>;
+const clear = new THREE.MeshBasicMaterial({ visible: false });
+const propMats: Record<string, THREE.Material[]> = {};
+// name tags over the props, created once the label helper below exists
+const tags: { text: string; x: number; y: number; z: number }[] = [];
+const TAG_NAMES: Record<string, string> = { anubis: 'أنوبيس', brazier: 'الشعلة', guide: 'المرشد', desk: 'مكتب الاستقبال' };
+const prop = (name: string, size: { h?: number; w?: number }, x: number, z: number, ry = 0, collide = 0) => {
+  const v = PROPS[name];
+  const [fw, fh] = v.front!; const side = v.px || v.nx || [fh * 0.5, fh];
+  const h = size.h ?? (size.w! * fh) / fw;
+  const w = (h * fw) / fh, d = (h * side[0]) / side[1];
+  const face = (k: Face) => (v[k] ? mat(tex(`/tour/props/${name}-${k}.webp`), { transparent: true, alphaTest: 0.35 }) : clear);
+  propMats[name] ??= [face('px'), face('nx'), face('top'), clear, face('front'), face('back')];
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), propMats[name]);
+  m.geometry.translate(0, h / 2, 0);
+  add(m, x, 0, z, ry);
+  if (collide) circles.push({ x, z, r: collide });
+  if (TAG_NAMES[name]) tags.push({ text: TAG_NAMES[name], x, y: h + 0.35, z });
+  return { mesh: m, w, h, d };
+};
+
 const brazier = (x: number, z: number) => {
-  sprite('brazier', 1.9, 0.344, x, z, 0.35);
+  prop('brazier', { h: 1.9 }, x, z, 0, 0.35);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  s.scale.setScalar(2.6); s.position.set(x, 1.9, z); scene.add(s); glows.push(s);
+  s.scale.setScalar(2.6); s.position.set(x, 1.7, z); scene.add(s); glows.push(s);
 };
 
 // outside decor
-sprite('anubis', 3.2, 0.483, -4.6, 4.5, 0.8);
-sprite('anubis', 3.2, 0.483, 4.6, 4.5, 0.8);
+prop('anubis', { h: 3.2 }, -4.6, 4.5, 0, 0.8);
+prop('anubis', { h: 3.2 }, 4.6, 4.5, 0, 0.8);
 brazier(-2.6, 9); brazier(2.6, 9);
 
 // text labels drawn on canvas with the site's fonts
@@ -171,16 +195,14 @@ const station = (s: Station, labelY: number) => {
   stations.push(s);
   const l = label(s.label);
   l.position.set(s.x, labelY, s.z); l.rotation.y = s.face; scene.add(l);
-  sprite('guide', 1.85, 0.473, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, 0.35);
+  prop('guide', { h: 1.85 }, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, s.face, 0.35);
 };
 
 // about: reception desk facing the entrance
 {
-  const deskTex = tex('reception');
-  const top = new THREE.MeshBasicMaterial({ color: '#15120d' });
-  const desk = new THREE.Mesh(new THREE.BoxGeometry(5, 1.9, 1.2), [top, top, top, top, mat(deskTex), top]);
-  add(desk, 0, 0.95, -12); block(0, -12, 5.2, 1.4);
-  station({ id: 'about', x: 0, z: -10.2, r: 3.2, label: 'من نحن', face: 0 }, 3.4);
+  const desk = prop('desk', { w: 3.6 }, 0, -12);
+  block(0, -12, desk.w + 0.2, desk.d + 0.2);
+  station({ id: 'about', x: 0, z: -10.2, r: 3.2, label: 'من نحن', face: 0 }, 3.7);
   brazier(-3.4, -11.4); brazier(3.4, -11.4);
 }
 // services: frieze on the left wall
@@ -226,13 +248,20 @@ station({ id: 'contact', x: 8.6, z: -22, r: 3.4, label: 'تواصل معانا',
 // gate: the ankh doors on the back wall
 {
   add(plane(12, 8, mat(tex('gate'))), 0, 4, HALL.z0 + 0.05);
-  sprite('anubis', 3.4, 0.483, -7.4, HALL.z0 + 1.6, 0.8);
-  sprite('anubis', 3.4, 0.483, 7.4, HALL.z0 + 1.6, 0.8);
+  prop('anubis', { h: 3.4 }, -7.4, HALL.z0 + 1.6, 0, 0.8);
+  prop('anubis', { h: 3.4 }, 7.4, HALL.z0 + 1.6, 0, 0.8);
   brazier(-5, HALL.z0 + 2.2); brazier(5, HALL.z0 + 2.2);
   stations.push({ id: 'gate', x: 0, z: HALL.z0 + 3, r: 3.5, label: '', face: 0 });
 }
 
 // ---------- player ----------
+// name tags: small gold-on-black plates that always turn to the visitor
+for (const t of tags) {
+  const l = label(t.text, '', t.text.length > 8 ? 1.7 : 1.1);
+  l.geometry.translate(0, 0, 0);
+  add(l, t.x, t.y, t.z); billboards.push(l);
+}
+
 // first person: the camera is the visitor's eyes
 const EYE = 1.65;
 camera.rotation.order = 'YXZ';
