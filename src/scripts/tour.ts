@@ -233,16 +233,10 @@ station({ id: 'contact', x: 8.6, z: -22, r: 3.4, label: 'تواصل معانا',
 }
 
 // ---------- player ----------
-const heroFront = tex('hero'), heroBack = tex('hero-back');
-const heroMat = mat(heroBack, { transparent: true, alphaTest: 0.4 });
-const HERO_H = 1.85;
-const hero = plane(HERO_H * 0.322, HERO_H, heroMat);
-hero.geometry.translate(0, HERO_H / 2, 0);
-scene.add(hero);
-const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.45, depthWrite: false }));
-shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
-
-const player = { x: doorMid, z: 17, yaw: 0, pitch: -0.12, speed: 0, bob: 0, facingCam: false };
+// first person: the camera is the visitor's eyes
+const EYE = 1.65;
+camera.rotation.order = 'YXZ';
+const player = { x: doorMid, z: 17, yaw: 0, pitch: 0, speed: 0, bob: 0 };
 const RADIUS = 0.38;
 
 function collide(nx: number, nz: number, ox: number, oz: number): [number, number] {
@@ -293,7 +287,7 @@ function lockPointer() {
 let dragging = false, lastX = 0, lastY = 0;
 const look = (dx: number, dy: number, k: number) => {
   player.yaw -= dx * k;
-  player.pitch = THREE.MathUtils.clamp(player.pitch - dy * k * 0.6, -0.55, 0.35);
+  player.pitch = THREE.MathUtils.clamp(player.pitch - dy * k * 0.8, -1.1, 1.0);
 };
 if (!isTouch) {
   canvas.addEventListener('click', () => { if (!paused && !dialogOpen && document.pointerLockElement !== canvas) lockPointer(); });
@@ -379,23 +373,23 @@ talkBtn.addEventListener('click', () => near && openDialog(near.id));
 for (const b of mapBtns) b.addEventListener('click', () => {
   const s = stations.find((x) => x.id === b.dataset.go); if (!s) return;
   // stand a step back from the station, looking at it
-  player.x = s.x + Math.sin(s.face) * 1.2; player.z = s.z + Math.cos(s.face) * 1.2;
-  player.yaw = s.face; player.pitch = -0.12;
+  player.x = s.x + Math.sin(s.face) * 1.6; player.z = s.z + Math.cos(s.face) * 1.6;
+  player.yaw = s.face; player.pitch = 0.05;
   if (cine.phase < 2) endIntro();
   b.blur();
 });
 
 // ---------- entry animation ----------
-// phase 0: camera glides from the desert to the gate; phase 1: the hero walks in to reception; phase 2: free play
+// phase 0: camera glides from the desert down to eye level at the gate; phase 1: walk in to reception; phase 2: free play
 const loaderEl = document.getElementById('tz-loader')!;
 const toast = document.getElementById('tz-toast')!;
 const skipNote = document.getElementById('tz-skipnote')!;
 const cine = { phase: -1, t: 0 };
-const START_Z = 9, WALK_TO = -7.6;
+const START_Z = 9, WALK_TO = -7.4;
 const camFrom = new THREE.Vector3(0, 14, 46), lookFrom = new THREE.Vector3(0, 6, 0);
 function startIntro() {
   loaderEl.classList.add('gone');
-  player.x = doorMid; player.z = START_Z; player.yaw = 0; player.pitch = -0.12;
+  player.x = doorMid; player.z = START_Z; player.yaw = 0; player.pitch = 0;
   cine.phase = 0; cine.t = performance.now(); paused = true;
   skipNote.hidden = false;
 }
@@ -407,8 +401,8 @@ function showToast(ms = 6000) {
 }
 function endIntro() {
   if (cine.phase === 2) return;
-  if (cine.phase < 1 || player.z > WALK_TO) { player.x = doorMid; player.z = WALK_TO; player.yaw = 0; }
-  cine.phase = 2; paused = false; camInit = false; skipNote.hidden = true;
+  if (cine.phase < 1 || player.z > WALK_TO) { player.x = doorMid; player.z = WALK_TO; player.yaw = 0; player.pitch = 0; }
+  cine.phase = 2; paused = false; skipNote.hidden = true;
   showToast();
 }
 const skipIntro = () => { if (cine.phase === 0 || cine.phase === 1) endIntro(); };
@@ -440,7 +434,6 @@ addEventListener('resize', resize); resize();
 
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camTarget = new THREE.Vector3();
-let camInit = false;
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -461,7 +454,7 @@ function frame() {
   player.yaw += turn * dt * 2.2;
   const mag = Math.min(1, Math.hypot(fwd, strafe));
   const run = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1.6 : 1;
-  const target = mag * 4.2 * run;
+  const target = mag * (cine.phase === 1 ? 3 : 3.6) * run;
   player.speed += (target - player.speed) * Math.min(1, dt * 10);
   if (mag > 0.01) {
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
@@ -471,46 +464,24 @@ function frame() {
     const ox = player.x, oz = player.z;
     [player.x, player.z] = collide(ox + dx * player.speed * dt, oz + dz * player.speed * dt, ox, oz);
     player.bob += dt * player.speed * 2.6;
-    player.facingCam = fwd < -0.2;
   } else {
     player.bob += (Math.round(player.bob / Math.PI) * Math.PI - player.bob) * Math.min(1, dt * 8);
   }
 
-  // hero sprite
-  const moving = player.speed > 0.3;
-  heroMat.map = player.facingCam ? heroFront : heroBack;
-  const step = Math.abs(Math.sin(player.bob));
-  hero.position.set(player.x, moving ? step * 0.08 : 0, player.z);
-  hero.scale.y = 1 + (moving ? -step * 0.03 : Math.sin(time * 2) * 0.006);
-  hero.rotation.y = player.yaw;
-  hero.rotation.z = moving ? Math.sin(player.bob) * 0.04 : 0;
-  shadow.position.set(player.x, 0.01, player.z);
-
-  // camera: third person behind the hero, pulled in so it stays inside the hall
-  let dist = 4.4;
-  const inside = player.z < -0.6;
-  const bx = Math.sin(player.yaw), bz = Math.cos(player.yaw);
-  if (inside) {
-    for (let d = dist; d > 1.2; d -= 0.1) {
-      const cx = player.x + bx * d * Math.cos(player.pitch), cz = player.z + bz * d * Math.cos(player.pitch);
-      dist = d;
-      if (Math.abs(cx) < HALL.x - 0.3 && cz < -0.3 && cz > HALL.z0 + 0.3) break;
-    }
-  }
-  const camY = THREE.MathUtils.clamp(1.7 - Math.sin(player.pitch) * dist + 0.6, 0.6, inside ? HALL.h - 0.4 : 20);
-  const want = new THREE.Vector3(player.x + bx * dist * Math.cos(player.pitch), camY, player.z + bz * dist * Math.cos(player.pitch));
-  const lookAt = new THREE.Vector3(player.x, 1.45, player.z);
+  // eyes: a light head bob while walking
+  const eyeY = EYE + (player.speed > 0.3 ? Math.abs(Math.sin(player.bob)) * 0.045 : 0);
   if (cine.phase === 0) {
-    // fly from the desert to just behind the hero at the gate
+    // fly from the desert down to eye level at the gate
     const p = Math.min(1, (performance.now() - cine.t) / 4200);
     const k = 1 - Math.pow(1 - p, 3);
-    camPos.lerpVectors(camFrom, want, k); camTarget.lerpVectors(lookFrom, lookAt, k);
-    if (p >= 1) { cine.phase = 1; camInit = true; }
+    camPos.lerpVectors(camFrom, new THREE.Vector3(player.x, eyeY, player.z), k);
+    camTarget.lerpVectors(lookFrom, new THREE.Vector3(player.x, eyeY, player.z - 10), k);
+    camera.position.copy(camPos); camera.lookAt(camTarget);
+    if (p >= 1) cine.phase = 1;
   } else {
-    if (!camInit) { camPos.copy(want); camTarget.copy(lookAt); camInit = true; }
-    camPos.lerp(want, Math.min(1, dt * 9)); camTarget.lerp(lookAt, Math.min(1, dt * 12));
+    camera.position.set(player.x, eyeY, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0);
   }
-  camera.position.copy(camPos); camera.lookAt(camTarget);
 
   // billboards face the camera (vertical axis only)
   for (const b of billboards) b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z);
