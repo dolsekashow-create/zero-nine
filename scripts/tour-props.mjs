@@ -8,6 +8,7 @@
 import sharp from 'sharp';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sculpt } from './sculpt.mjs';
 
 const src = process.argv[2];
 if (!src) { console.error('pass the source folder'); process.exit(1); }
@@ -16,10 +17,10 @@ fs.mkdirSync(out, { recursive: true });
 
 // order of the views in each sheet: row by row, left to right
 const sheets = {
-  anubis: { file: 'anubis-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900 },
-  brazier: { file: 'brazier-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 640 },
-  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900 },
-  desk: { file: 'desk-sheet', order: ['front', 'back', 'nx', 'px', 'top'], h: 520 },
+  anubis: { file: 'anubis-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.6 },
+  brazier: { file: 'brazier-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 640, round: 2 },
+  guide: { file: 'guide-sheet', order: ['front', 'nx', 'back', 'px', 'top'], h: 900, round: 2.2, rows: 120 },
+  desk: { file: 'desk-sheet', order: ['front', 'back', 'nx', 'px', 'top'], h: 520, round: 10, rows: 48 },
 };
 const find = (base) => fs.readdirSync(src).find((f) => path.parse(f).name === base);
 
@@ -88,28 +89,51 @@ for (const [name, cfg] of Object.entries(sheets)) {
   });
   if (views.length !== cfg.order.length) console.warn(`${name}: found ${views.length} views, expected ${cfg.order.length}`);
   const raw = { raw: { width: W, height: H, channels: 4 } };
-  info[name] = {};
+  const faces = {};
   for (let i = 0; i < Math.min(views.length, cfg.order.length); i++) {
     const b = views[i], face = cfg.order[i];
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
     const crop = await sharp(Buffer.from(data), raw).extract({ left: b.x0, top: b.y0, width: w, height: h }).raw().toBuffer();
-    // silhouette per row band, bottom band first: [u0, u1] across the picture, or null
-    const bands = [];
-    for (let i = 0; i < ROWS; i++) {
-      const yA = Math.floor(h * (1 - (i + 1) / ROWS)), yB = Math.ceil(h * (1 - i / ROWS));
-      let u0 = w, u1 = -1;
-      for (let y = yA; y < yB; y++) for (let x = 0; x < w; x++) if (crop[(y * w + x) * 4 + 3] > 140) { if (x < u0) u0 = x; if (x > u1) u1 = x; }
-      bands.push(u1 < 0 ? null : [+(u0 / w).toFixed(4), +((u1 + 1) / w).toFixed(4)]);
+    const mask = new Uint8Array(w * h);
+    for (let p = 0; p < w * h; p++) mask[p] = crop[p * 4 + 3] > 140 ? 1 : 0;
+    faces[face] = { w, h, mask };
+    // the paint must reach the very edge of the carved body: grow the colours outwards
+    const rgba = Buffer.from(crop);
+    let filled = Uint8Array.from(mask);
+    for (let pass = 0; pass < 24; pass++) {
+      const next = Uint8Array.from(filled);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const p = y * w + x; if (filled[p]) continue;
+        let r = 0, g = 0, bl = 0, n = 0;
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+          if (q >= 0 && filled[q]) { r += rgba[q * 4]; g += rgba[q * 4 + 1]; bl += rgba[q * 4 + 2]; n++; }
+        }
+        if (n) { rgba[p * 4] = r / n; rgba[p * 4 + 1] = g / n; rgba[p * 4 + 2] = bl / n; next[p] = 1; }
+      }
+      filled = next;
     }
-    // the solid is opaque: fill the see-through gaps with the dark stone colour
+    for (let p = 0; p < w * h; p++) rgba[p * 4 + 3] = 255;
     const scale = Math.min(1, cfg.h / Math.max(w, h));
-    await sharp(crop, { raw: { width: w, height: h, channels: 4 } })
+    await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
       .flatten({ background: '#14110d' })
       .resize(Math.round(w * scale), Math.round(h * scale))
       .webp({ quality: 82 }).toFile(path.join(out, `${name}-${face}.webp`));
-    info[name][face] = { size: [w, h], bands };
   }
-  console.log(name, Object.entries(info[name]).map(([k, v]) => k + ':' + v.size.join('x')).join(' '));
+  // carve the body and save it as a small binary: positions (uint16 xyz) then triangle indices
+  const m = sculpt(faces, { rows: cfg.rows ?? 96, round: cfg.round ?? 2.4 });
+  // positions quantised to 16 bits per axis inside the bounding box (half the size, no visible loss)
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < m.positions.length; v += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], m.positions[v + c]); hi[c] = Math.max(hi[c], m.positions[v + c]); }
+  const q = new Uint16Array(m.positions.length);
+  for (let v = 0; v < m.positions.length; v++) q[v] = Math.round(((m.positions[v] - lo[v % 3]) / (hi[v % 3] - lo[v % 3])) * 65535);
+  const padBytes = (q.byteLength % 4);
+  const bin = Buffer.concat([Buffer.from(q.buffer), Buffer.alloc(padBytes), Buffer.from(m.indices.buffer)]);
+  fs.writeFileSync(path.join(out, `${name}.bin`), bin);
+  info[name] = {
+    W: +m.W.toFixed(4), D: +m.D.toFixed(4), lo: lo.map((x) => +x.toFixed(5)), hi: hi.map((x) => +x.toFixed(5)), verts: m.positions.length / 3, tris: m.indices.length / 3,
+    idx32: m.indices instanceof Uint32Array, faces: Object.keys(faces),
+  };
+  console.log(name, JSON.stringify(info[name]), Math.round(bin.length / 1024) + 'KB');
 }
 fs.writeFileSync(path.resolve('src/data/tour-props.json'), JSON.stringify(info) + '\n');
 

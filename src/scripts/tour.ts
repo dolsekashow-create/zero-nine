@@ -134,68 +134,72 @@ const glowTex = (() => {
   g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
 })();
-// solid props: ONE closed block per object. It is a stack of thin slabs whose width follows the
-// front/back pictures and whose depth follows the side pictures, row by row (measured by
-// scripts/tour-props.mjs); each picture is projected straight onto its side of the block.
+// props: a smooth body carved from the object's silhouettes (scripts/sculpt.mjs), painted by
+// projecting each of its pictures onto the side it faces and blending them where the surface turns.
 type Face = 'front' | 'back' | 'px' | 'nx' | 'top';
-type View = { size: [number, number]; bands: ([number, number] | null)[] };
-const PROPS = propInfo as unknown as Record<string, Partial<Record<Face, View>>>;
-const propMats: Record<string, THREE.Material[]> = {};
+type PropMeta = { W: number; D: number; lo: number[]; hi: number[]; verts: number; tris: number; idx32: boolean; faces: Face[] };
+const PROPS = propInfo as unknown as Record<string, PropMeta>;
 const propGeos: Record<string, THREE.BufferGeometry> = {};
+const propMats: Record<string, THREE.ShaderMaterial> = {};
 // name tags over the props, created once the label helper below exists
 const tags: { text: string; x: number; y: number; z: number }[] = [];
 const TAG_NAMES: Record<string, string> = { anubis: 'أنوبيس', brazier: 'الشعلة', guide: 'المرشد', desk: 'مكتب الاستقبال' };
 
-function solidGeometry(v: Partial<Record<Face, View>>, w: number, h: number, d: number) {
-  const N = v.front!.bands.length;
-  // per material: positions / uvs (order: front, back, px, nx, top)
-  const parts = [0, 1, 2, 3, 4].map(() => ({ p: [] as number[], uv: [] as number[] }));
-  const quad = (k: number, pts: number[][], uvs: number[][]) => {
-    for (const i of [0, 1, 2, 0, 2, 3]) { parts[k].p.push(...pts[i]); parts[k].uv.push(...uvs[i]); }
-  };
-  const span = (a: [number, number] | null | undefined, toPos: (u: number) => number) =>
-    a ? [toPos(a[0]), toPos(a[1])].sort((m, n) => m - n) : null;
-  const union = (a: number[] | null, b: number[] | null) =>
-    a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : a || b;
-  const fu = (x: number) => (x + w / 2) / w, bu = (x: number) => (w / 2 - x) / w;
-  const pu = (z: number) => (d / 2 - z) / d, nu = (z: number) => (z + d / 2) / d;
-  for (let i = 0; i < N; i++) {
-    const ex = union(span(v.front!.bands[i], (u) => -w / 2 + u * w), span(v.back?.bands[i], (u) => w / 2 - u * w));
-    const ez = union(span(v.px?.bands[i], (u) => d / 2 - u * d), span(v.nx?.bands[i], (u) => -d / 2 + u * d));
-    if (!ex || !ez) continue;
-    const [x0, x1] = ex, [z0, z1] = ez;
-    const y0 = (i / N) * h, y1 = ((i + 1) / N) * h, v0 = i / N, v1 = (i + 1) / N;
-    quad(0, [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [[fu(x0), v0], [fu(x1), v0], [fu(x1), v1], [fu(x0), v1]]);
-    quad(1, [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [[bu(x1), v0], [bu(x0), v0], [bu(x0), v1], [bu(x1), v1]]);
-    quad(2, [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [[pu(z1), v0], [pu(z0), v0], [pu(z0), v1], [pu(z1), v1]]);
-    quad(3, [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [[nu(z0), v0], [nu(z1), v0], [nu(z1), v1], [nu(z0), v1]]);
-    // caps (top picture seen from above: picture top = back of the object)
-    const tv = (z: number) => (d / 2 - z) / d;
-    quad(4, [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [[fu(x0), tv(z1)], [fu(x1), tv(z1)], [fu(x1), tv(z0)], [fu(x0), tv(z0)]]);
-    quad(4, [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [[fu(x0), tv(z0)], [fu(x1), tv(z0)], [fu(x1), tv(z1)], [fu(x0), tv(z1)]]);
-  }
+const paintVert = `
+  varying vec3 vP; varying vec3 vN;
+  void main() {
+    vP = position; vN = normal;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const paintFrag = `
+  uniform sampler2D tF, tB, tP, tN, tT; uniform vec2 dims; // (W, D), height = 1
+  varying vec3 vP; varying vec3 vN;
+  void main() {
+    vec3 n = normalize(vN);
+    float W = dims.x, D = dims.y, y = clamp(vP.y, 0.0, 1.0);
+    vec3 f = texture2D(tF, vec2((vP.x + W * 0.5) / W, y)).rgb;
+    vec3 b = texture2D(tB, vec2((W * 0.5 - vP.x) / W, y)).rgb;
+    vec3 p = texture2D(tP, vec2((D * 0.5 - vP.z) / D, y)).rgb;
+    vec3 q = texture2D(tN, vec2((vP.z + D * 0.5) / D, y)).rgb;
+    vec3 t = texture2D(tT, vec2((vP.x + W * 0.5) / W, (D * 0.5 - vP.z) / D)).rgb;
+    // the side a picture was taken from paints the surface that faces it; soft blend between
+    float k = 4.0;
+    float wf = pow(max(n.z, 0.0), k), wb = pow(max(-n.z, 0.0), k);
+    float wp = pow(max(n.x, 0.0), k), wn = pow(max(-n.x, 0.0), k);
+    float wt = pow(max(n.y, 0.0), k) * 0.8, wd = pow(max(-n.y, 0.0), k);
+    vec3 col = (f * (wf + wd * 0.5) + b * (wb + wd * 0.5) + p * wp + q * wn + t * wt) / max(wf + wb + wp + wn + wt + wd, 1e-4);
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }`;
+
+function propGeometry(name: string, meta: PropMeta) {
   const g = new THREE.BufferGeometry();
-  const pos: number[] = [], uv: number[] = [];
-  let start = 0;
-  parts.forEach((pt, k) => {
-    pos.push(...pt.p); uv.push(...pt.uv);
-    const n = pt.p.length / 3; g.addGroup(start, n, k); start += n;
-  });
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  manager.itemStart(name);
+  fetch(`/tour/props/${name}.bin`).then((r) => r.arrayBuffer()).then((buf) => {
+    const q = new Uint16Array(buf, 0, meta.verts * 3), pos = new Float32Array(q.length);
+    for (let i = 0; i < q.length; i++) { const c = i % 3; pos[i] = meta.lo[c] + (q[i] / 65535) * (meta.hi[c] - meta.lo[c]); }
+    const off = meta.verts * 6 + ((meta.verts * 6) % 4); // index data stays 4-byte aligned
+    const idx = meta.idx32 ? new Uint32Array(buf, off, meta.tris * 3) : new Uint16Array(buf, off, meta.tris * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }).finally(() => manager.itemEnd(name));
   return g;
 }
 
 const prop = (name: string, size: { h?: number; w?: number }, x: number, z: number, ry = 0, collide = 0) => {
-  const v = PROPS[name];
-  const [fw, fh] = v.front!.size; const side = (v.px || v.nx)!.size;
-  const h = size.h ?? (size.w! * fh) / fw;
-  const w = (h * fw) / fh, d = (h * side[0]) / side[1];
-  const key = `${name}:${h}`;
-  propGeos[key] ??= solidGeometry(v, w, h, d);
-  const face = (k: Face) => mat(tex(`/tour/props/${name}-${k}.webp`));
-  propMats[name] ??= [face('front'), v.back ? face('back') : face('front'), face(v.px ? 'px' : 'nx'), face(v.nx ? 'nx' : 'px'), v.top ? face('top') : face('front')];
-  const m = new THREE.Mesh(propGeos[key], propMats[name]);
+  const meta = PROPS[name];
+  const h = size.h ?? size.w! / meta.W;
+  const w = meta.W * h, d = meta.D * h;
+  propGeos[name] ??= propGeometry(name, meta);
+  const t = (k: Face) => tex(`/tour/props/${name}-${meta.faces.includes(k) ? k : 'front'}.webp`);
+  propMats[name] ??= new THREE.ShaderMaterial({
+    uniforms: { tF: { value: t('front') }, tB: { value: t('back') }, tP: { value: t('px') }, tN: { value: t('nx') }, tT: { value: t('top') }, dims: { value: new THREE.Vector2(meta.W, meta.D) } },
+    vertexShader: paintVert, fragmentShader: paintFrag,
+  });
+  const m = new THREE.Mesh(propGeos[name], propMats[name]);
+  m.scale.setScalar(h);
   add(m, x, 0, z, ry);
   if (collide) circles.push({ x, z, r: collide });
   if (TAG_NAMES[name]) tags.push({ text: TAG_NAMES[name], x, y: h + 0.35, z });
