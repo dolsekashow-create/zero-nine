@@ -134,23 +134,68 @@ const glowTex = (() => {
   g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(c);
 })();
-// solid props: a box wearing one picture per side (cut from the multi-view sheets)
+// solid props: ONE closed block per object. It is a stack of thin slabs whose width follows the
+// front/back pictures and whose depth follows the side pictures, row by row (measured by
+// scripts/tour-props.mjs); each picture is projected straight onto its side of the block.
 type Face = 'front' | 'back' | 'px' | 'nx' | 'top';
-const PROPS = propInfo as Record<string, Partial<Record<Face, [number, number]>>>;
-const clear = new THREE.MeshBasicMaterial({ visible: false });
+type View = { size: [number, number]; bands: ([number, number] | null)[] };
+const PROPS = propInfo as unknown as Record<string, Partial<Record<Face, View>>>;
 const propMats: Record<string, THREE.Material[]> = {};
+const propGeos: Record<string, THREE.BufferGeometry> = {};
 // name tags over the props, created once the label helper below exists
 const tags: { text: string; x: number; y: number; z: number }[] = [];
 const TAG_NAMES: Record<string, string> = { anubis: 'أنوبيس', brazier: 'الشعلة', guide: 'المرشد', desk: 'مكتب الاستقبال' };
+
+function solidGeometry(v: Partial<Record<Face, View>>, w: number, h: number, d: number) {
+  const N = v.front!.bands.length;
+  // per material: positions / uvs (order: front, back, px, nx, top)
+  const parts = [0, 1, 2, 3, 4].map(() => ({ p: [] as number[], uv: [] as number[] }));
+  const quad = (k: number, pts: number[][], uvs: number[][]) => {
+    for (const i of [0, 1, 2, 0, 2, 3]) { parts[k].p.push(...pts[i]); parts[k].uv.push(...uvs[i]); }
+  };
+  const span = (a: [number, number] | null | undefined, toPos: (u: number) => number) =>
+    a ? [toPos(a[0]), toPos(a[1])].sort((m, n) => m - n) : null;
+  const union = (a: number[] | null, b: number[] | null) =>
+    a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : a || b;
+  const fu = (x: number) => (x + w / 2) / w, bu = (x: number) => (w / 2 - x) / w;
+  const pu = (z: number) => (d / 2 - z) / d, nu = (z: number) => (z + d / 2) / d;
+  for (let i = 0; i < N; i++) {
+    const ex = union(span(v.front!.bands[i], (u) => -w / 2 + u * w), span(v.back?.bands[i], (u) => w / 2 - u * w));
+    const ez = union(span(v.px?.bands[i], (u) => d / 2 - u * d), span(v.nx?.bands[i], (u) => -d / 2 + u * d));
+    if (!ex || !ez) continue;
+    const [x0, x1] = ex, [z0, z1] = ez;
+    const y0 = (i / N) * h, y1 = ((i + 1) / N) * h, v0 = i / N, v1 = (i + 1) / N;
+    quad(0, [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [[fu(x0), v0], [fu(x1), v0], [fu(x1), v1], [fu(x0), v1]]);
+    quad(1, [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [[bu(x1), v0], [bu(x0), v0], [bu(x0), v1], [bu(x1), v1]]);
+    quad(2, [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [[pu(z1), v0], [pu(z0), v0], [pu(z0), v1], [pu(z1), v1]]);
+    quad(3, [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [[nu(z0), v0], [nu(z1), v0], [nu(z1), v1], [nu(z0), v1]]);
+    // caps (top picture seen from above: picture top = back of the object)
+    const tv = (z: number) => (d / 2 - z) / d;
+    quad(4, [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [[fu(x0), tv(z1)], [fu(x1), tv(z1)], [fu(x1), tv(z0)], [fu(x0), tv(z0)]]);
+    quad(4, [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [[fu(x0), tv(z0)], [fu(x1), tv(z0)], [fu(x1), tv(z1)], [fu(x0), tv(z1)]]);
+  }
+  const g = new THREE.BufferGeometry();
+  const pos: number[] = [], uv: number[] = [];
+  let start = 0;
+  parts.forEach((pt, k) => {
+    pos.push(...pt.p); uv.push(...pt.uv);
+    const n = pt.p.length / 3; g.addGroup(start, n, k); start += n;
+  });
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
 const prop = (name: string, size: { h?: number; w?: number }, x: number, z: number, ry = 0, collide = 0) => {
   const v = PROPS[name];
-  const [fw, fh] = v.front!; const side = v.px || v.nx || [fh * 0.5, fh];
+  const [fw, fh] = v.front!.size; const side = (v.px || v.nx)!.size;
   const h = size.h ?? (size.w! * fh) / fw;
   const w = (h * fw) / fh, d = (h * side[0]) / side[1];
-  const face = (k: Face) => (v[k] ? mat(tex(`/tour/props/${name}-${k}.webp`), { transparent: true, alphaTest: 0.35 }) : clear);
-  propMats[name] ??= [face('px'), face('nx'), face('top'), clear, face('front'), face('back')];
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), propMats[name]);
-  m.geometry.translate(0, h / 2, 0);
+  const key = `${name}:${h}`;
+  propGeos[key] ??= solidGeometry(v, w, h, d);
+  const face = (k: Face) => mat(tex(`/tour/props/${name}-${k}.webp`));
+  propMats[name] ??= [face('front'), v.back ? face('back') : face('front'), face(v.px ? 'px' : 'nx'), face(v.nx ? 'nx' : 'px'), v.top ? face('top') : face('front')];
+  const m = new THREE.Mesh(propGeos[key], propMats[name]);
   add(m, x, 0, z, ry);
   if (collide) circles.push({ x, z, r: collide });
   if (TAG_NAMES[name]) tags.push({ text: TAG_NAMES[name], x, y: h + 0.35, z });
@@ -266,6 +311,7 @@ for (const t of tags) {
 const EYE = 1.65;
 camera.rotation.order = 'YXZ';
 const player = { x: doorMid, z: 17, yaw: 0, pitch: 0, speed: 0, bob: 0 };
+if (import.meta.env.DEV) (window as any).__tz = { player, endIntro: () => endIntro() };
 const RADIUS = 0.38;
 
 function collide(nx: number, nz: number, ox: number, oz: number): [number, number] {

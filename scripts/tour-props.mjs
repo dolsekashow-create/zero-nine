@@ -1,5 +1,6 @@
-// Cuts multi-view reference sheets (white background) into one transparent image per side,
-// for the boxes the 3D tour wraps them on. Also converts the desert sand texture.
+// Cuts multi-view reference sheets (white background) into one image per side and measures each
+// side's silhouette row by row. The tour stacks thin slabs that follow those silhouettes into ONE
+// closed solid and wraps the pictures around it. Also converts the desert sand texture.
 // Usage: node scripts/tour-props.mjs "<folder with *-sheet images and sand>"
 //
 // Face names follow the box the tour builds (the object looks toward +z):
@@ -22,6 +23,7 @@ const sheets = {
 };
 const find = (base) => fs.readdirSync(src).find((f) => path.parse(f).name === base);
 
+const ROWS = 72;
 const info = {};
 for (const [name, cfg] of Object.entries(sheets)) {
   const file = find(cfg.file);
@@ -90,15 +92,26 @@ for (const [name, cfg] of Object.entries(sheets)) {
   for (let i = 0; i < Math.min(views.length, cfg.order.length); i++) {
     const b = views[i], face = cfg.order[i];
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
-    const img = sharp(Buffer.from(data), raw).extract({ left: b.x0, top: b.y0, width: w, height: h });
+    const crop = await sharp(Buffer.from(data), raw).extract({ left: b.x0, top: b.y0, width: w, height: h }).raw().toBuffer();
+    // silhouette per row band, bottom band first: [u0, u1] across the picture, or null
+    const bands = [];
+    for (let i = 0; i < ROWS; i++) {
+      const yA = Math.floor(h * (1 - (i + 1) / ROWS)), yB = Math.ceil(h * (1 - i / ROWS));
+      let u0 = w, u1 = -1;
+      for (let y = yA; y < yB; y++) for (let x = 0; x < w; x++) if (crop[(y * w + x) * 4 + 3] > 140) { if (x < u0) u0 = x; if (x > u1) u1 = x; }
+      bands.push(u1 < 0 ? null : [+(u0 / w).toFixed(4), +((u1 + 1) / w).toFixed(4)]);
+    }
+    // the solid is opaque: fill the see-through gaps with the dark stone colour
     const scale = Math.min(1, cfg.h / Math.max(w, h));
-    const ow = Math.round(w * scale), oh = Math.round(h * scale);
-    await img.resize(ow, oh).webp({ quality: 82, alphaQuality: 90 }).toFile(path.join(out, `${name}-${face}.webp`));
-    info[name][face] = [w, h];
+    await sharp(crop, { raw: { width: w, height: h, channels: 4 } })
+      .flatten({ background: '#14110d' })
+      .resize(Math.round(w * scale), Math.round(h * scale))
+      .webp({ quality: 82 }).toFile(path.join(out, `${name}-${face}.webp`));
+    info[name][face] = { size: [w, h], bands };
   }
-  console.log(name, JSON.stringify(info[name]));
+  console.log(name, Object.entries(info[name]).map(([k, v]) => k + ':' + v.size.join('x')).join(' '));
 }
-fs.writeFileSync(path.resolve('src/data/tour-props.json'), JSON.stringify(info, null, 2) + '\n');
+fs.writeFileSync(path.resolve('src/data/tour-props.json'), JSON.stringify(info) + '\n');
 
 // sand texture (tiles)
 const sand = find('sand');
