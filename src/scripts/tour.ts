@@ -89,6 +89,22 @@ add(plane(15, 10, mat(tex('facade'), { transparent: true, alphaTest: 0.5 })), 0,
 // sliding glass doors
 const doorL = add(plane(doorMid - DOOR.x0, DOOR.top, mat(tex('door-l'))), (DOOR.x0 + doorMid) / 2, DOOR.top / 2, -0.02);
 const doorR = add(plane(DOOR.x1 - doorMid, DOOR.top, mat(tex('door-r'))), (doorMid + DOOR.x1) / 2, DOOR.top / 2, -0.02);
+// their inner side, seen from inside the hall: the same stone as the inner walls, so once the doors
+// close behind you the entrance wall looks whole, outlined by a thin gold frame
+const innerLeaf = (x0: number, x1: number) => {
+  const w = x1 - x0;
+  return add(plane(w, DOOR.top, mat(tex('wall', [w / 4.5, DOOR.top / 3]), { color: '#b0a690' })), (x0 + x1) / 2, DOOR.top / 2, -0.08, Math.PI);
+};
+const innerL = innerLeaf(DOOR.x0, doorMid), innerR = innerLeaf(doorMid, DOOR.x1);
+let doorSeam: THREE.Mesh;
+{
+  const gold = new THREE.MeshBasicMaterial({ color: '#c9a23a' }), t = 0.12;
+  const bar = (w: number, h: number, x: number, y: number) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), gold), x, y, -0.12);
+  bar(t, DOOR.top + t, DOOR.x0 - t / 2, (DOOR.top + t) / 2);
+  bar(t, DOOR.top + t, DOOR.x1 + t / 2, (DOOR.top + t) / 2);
+  bar(DOOR.x1 - DOOR.x0 + 2 * t, t, doorMid, DOOR.top + t / 2);
+  doorSeam = bar(0.03, DOOR.top, doorMid, DOOR.top / 2); // the seam where the leaves meet
+}
 const doorClosedX = [doorL.position.x, doorR.position.x];
 let doorOpen = 0;
 
@@ -346,7 +362,7 @@ const RADIUS = 0.38;
 
 function collide(nx: number, nz: number, ox: number, oz: number): [number, number] {
   // facade line: only the doorway lets you through
-  const inDoor = (x: number) => x > DOOR.x0 + 0.45 && x < DOOR.x1 - 0.45;
+  const inDoor = (x: number) => doorOpen > 0.6 && x > DOOR.x0 + 0.45 && x < DOOR.x1 - 0.45;
   if (nz < 0.4 && nz > -0.4 && !inDoor(nx)) {
     if (Math.abs(oz) < 0.4) nx = THREE.MathUtils.clamp(nx, DOOR.x0 + 0.46, DOOR.x1 - 0.46);
     else nz = oz > 0 ? 0.4 : -0.4;
@@ -607,11 +623,14 @@ function frame() {
 
   for (let i = 0; i < glows.length; i++) glows[i].material.opacity = 0.75 + Math.sin(time * 9 + i * 1.7) * 0.12 + Math.sin(time * 23 + i) * 0.06;
 
-  // doors slide open when you come close
+  // doors slide open as you come up from outside and close behind you once you are in;
+  // from inside they open again only when you walk right up to them to leave
   const dDoor = Math.hypot(player.x - doorMid, player.z);
-  doorOpen += ((dDoor < 5 ? 1 : 0) - doorOpen) * Math.min(1, dt * 4);
-  doorL.position.x = doorClosedX[0] - doorOpen * 1.45;
-  doorR.position.x = doorClosedX[1] + doorOpen * 1.45;
+  const wantOpen = player.z > -1.2 ? dDoor < 5 : dDoor < 2.2;
+  doorOpen += ((wantOpen ? 1 : 0) - doorOpen) * Math.min(1, dt * 4);
+  doorL.position.x = innerL.position.x = doorClosedX[0] - doorOpen * 1.45;
+  doorR.position.x = innerR.position.x = doorClosedX[1] + doorOpen * 1.45;
+  doorSeam.visible = doorOpen < 0.02;
 
   // nearest station
   let best: Station | null = null, bestD = Infinity;
