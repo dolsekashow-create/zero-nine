@@ -250,22 +250,26 @@ const label = (text: string, sub = '', w = 4) => {
 // ---------- people ----------
 // A person is one cut-out picture standing upright and always turned to you, from every side.
 const people: { mesh: THREE.Mesh; h: number; w: number; phase: number }[] = [];
-function person(name: string, h: number, x: number, z: number) {
+function person(name: string, h: number, x: number, z: number, title = TAG_NAMES[name] ?? '') {
   const g = new THREE.PlaneGeometry(1, 1); g.translate(0, 0.5, 0);
   const mesh = new THREE.Mesh(g, mat(tex(name), { transparent: true, alphaTest: 0.45 }));
   add(mesh, x, 0, z);
   circles.push({ x, z, r: 0.35 });
-  tags.push({ text: TAG_NAMES[name] ?? '', x, y: h + 0.35, z });
+  tags.push({ text: title, x, y: h + 0.35, z });
   people.push({ mesh, h, w: h * (484 / 1024), phase: Math.random() * 6 });
 }
 
 // ---------- stations ----------
+// each corner's guide has their own title, so you can tell from afar who to talk to about what
+const GUIDE_TITLES: Record<string, string> = {
+  about: 'موظف الاستقبال', services: 'مستشار الخدمات', work: 'مرشد المعرض', pricing: 'مسؤول الباقات', contact: 'خدمة العملاء',
+};
 const stations: Station[] = [];
 const station = (s: Station, labelY: number) => {
   stations.push(s);
   const l = label(s.label);
   l.position.set(s.x, labelY, s.z); l.rotation.y = s.face; scene.add(l);
-  person('guide', 1.85, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6);
+  person('guide', 1.85, s.x + Math.cos(s.face) * 1.6, s.z - Math.sin(s.face) * 1.6, GUIDE_TITLES[s.id] ?? 'المرشد');
 };
 
 // about: reception desk facing the entrance
@@ -613,7 +617,7 @@ function frame() {
     for (const b of mapBtns) b.classList.toggle('near', !!near && b.dataset.go === near.id);
     if (near && !dialogOpen) {
       if (isTouch) { talkBtn.hidden = false; hint.hidden = true; }
-      else { hint.textContent = 'اضغط E عشان تتكلم مع المرشد'; hint.hidden = false; }
+      else { hint.textContent = `اضغط E عشان تتكلم مع ${GUIDE_TITLES[near.id] ?? 'المرشد'}`; hint.hidden = false; }
     } else { talkBtn.hidden = true; hint.hidden = true; }
   }
 
