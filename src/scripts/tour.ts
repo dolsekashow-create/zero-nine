@@ -293,7 +293,9 @@ const station = (s: Station, labelY: number) => {
   const W = 10.5 * 0.85, H = 3.94 * 0.85, Z = -12, T = 0.3, Y = H / 2 + 0.15; // stands on the floor
   const back = new THREE.MeshBasicMaterial({ color: '#15120d' });
   const gold = new THREE.MeshBasicMaterial({ color: '#b8922f' });
-  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, back]), 0, Y, Z);
+  // its back, seen from deeper in the hall, is the same carved stone as the temple walls
+  const stone = mat(tex('wall', [(W + 0.3) / 4.5, (H + 0.3) / 3]), { color: '#b0a690' });
+  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, stone]), 0, Y, Z);
   add(plane(W, H, mat(tex('portfolio'))), 0, Y, Z + T / 2 + 0.01);
   block(0, Z, W + 0.4, T + 0.3);
   const cx = [0.138, 0.317, 0.501, 0.685, 0.863];
@@ -309,7 +311,7 @@ const station = (s: Station, labelY: number) => {
     add(plane(fw, fh, mat(t)), (cx[i] - 0.5) * W, Y + (0.5 - 0.512) * H, Z + T / 2 + 0.03);
   });
   station({ id: 'work', x: 0, z: -10.2, r: 3.8, label: 'أعمالنا', face: 0 }, H + 1.1);
-  brazier(-6.2, -11.4); brazier(6.2, -11.4);
+  brazier(-5.2, -11.6); brazier(5.2, -11.6);
 }
 // services: frieze on the left wall
 add(plane(8, 4, mat(tex('services'))), -HALL.x + 0.05, 3.1, -8, Math.PI / 2);
@@ -556,18 +558,28 @@ addEventListener('resize', resize); resize();
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camTarget = new THREE.Vector3();
 
+// film mode (dev only, used to record the promo video): time and camera are driven from outside,
+// one frame per step, instead of by the clock and the player
+type Film = { t: number; dt: number; cam?: { pos: number[]; look: number[] } };
+let film: Film | null = null;
+if (import.meta.env.DEV) Object.assign((window as any).__tz, {
+  film: (on: boolean) => { film = on ? { t: 0, dt: 1 / 30 } : null; if (!on) requestAnimationFrame(frame); },
+  step: (t: number, dt: number, cam?: Film['cam']) => { if (film) { film.t = t; film.dt = dt; film.cam = cam; frame(); } },
+  talk: (id: string) => openDialog(id), hush: () => closeDialog(),
+});
+
 let slowFrames = 0, sampled = 0;
 function frame() {
-  const raw = clock.getDelta(), dt = Math.min(raw, 0.05);
+  const raw = film ? film.dt : clock.getDelta(), dt = Math.min(raw, 0.05);
   // frame-rate guard: if most recent frames are slower than ~40 fps, render a little less sharp
-  if (!document.hidden && raw < 0.5) {
+  if (!film && !document.hidden && raw < 0.5) {
     sampled++; if (raw > 1 / 40) slowFrames++;
     if (sampled >= 90) {
       if (slowFrames > 45 && prStep < PR_STEPS.length - 1) { renderer.setPixelRatio(PR_STEPS[++prStep]); resize(); }
       sampled = slowFrames = 0;
     }
   }
-  const time = clock.elapsedTime;
+  const time = film ? film.t : clock.elapsedTime;
 
   // movement intent (forward = away from camera)
   let fwd = 0, strafe = 0, turn = 0;
@@ -600,7 +612,11 @@ function frame() {
 
   // eyes: a light head bob while walking
   const eyeY = EYE + (player.speed > 0.3 ? Math.abs(Math.sin(player.bob)) * 0.045 : 0);
-  if (cine.phase === 0) {
+  if (film?.cam) {
+    const [x, y, z] = film.cam.pos, [lx, ly, lz] = film.cam.look;
+    camera.position.set(x, y, z); camera.lookAt(lx, ly, lz);
+    player.x = x; player.z = z; // so doors and corners react to the camera
+  } else if (cine.phase === 0) {
     // fly from the desert down to eye level at the gate
     const p = Math.min(1, (performance.now() - cine.t) / 4200);
     const k = 1 - Math.pow(1 - p, 3);
@@ -646,6 +662,6 @@ function frame() {
 
   if (!running) return;
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
+  if (!film) requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
