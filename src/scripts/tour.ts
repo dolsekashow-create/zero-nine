@@ -274,11 +274,11 @@ const station = (s: Station, labelY: number) => {
 
 // work: the gallery stands first, facing the entrance, with real projects in its frames
 {
-  const W = 10.5, H = 3.94, Z = -12, T = 0.3;
+  const W = 10.5, H = 3.94, Z = -12, T = 0.3, Y = H / 2 + 0.15; // stands on the floor
   const back = new THREE.MeshBasicMaterial({ color: '#15120d' });
   const gold = new THREE.MeshBasicMaterial({ color: '#b8922f' });
-  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, back]), 0, 2.9, Z);
-  add(plane(W, H, mat(tex('portfolio'))), 0, 2.9, Z + T / 2 + 0.01);
+  add(new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, H + 0.3, T), [gold, gold, gold, back, back, back]), 0, Y, Z);
+  add(plane(W, H, mat(tex('portfolio'))), 0, Y, Z + T / 2 + 0.01);
   block(0, Z, W + 0.4, T + 0.3);
   const cx = [0.138, 0.317, 0.501, 0.685, 0.863];
   data.frames.forEach((src, i) => {
@@ -290,9 +290,9 @@ const station = (s: Station, labelY: number) => {
       if (ia > fa) { t.repeat.set(fa / ia, 1); t.offset.set((1 - fa / ia) / 2, 0); } else { t.repeat.set(1, ia / fa); t.offset.set(0, 1 - ia / fa); }
     });
     t.colorSpace = THREE.SRGBColorSpace;
-    add(plane(fw, fh, mat(t)), (cx[i] - 0.5) * W, 2.9 + (0.5 - 0.512) * H, Z + T / 2 + 0.03);
+    add(plane(fw, fh, mat(t)), (cx[i] - 0.5) * W, Y + (0.5 - 0.512) * H, Z + T / 2 + 0.03);
   });
-  station({ id: 'work', x: 0, z: -10.2, r: 3.8, label: 'أعمالنا', face: 0 }, 5.5);
+  station({ id: 'work', x: 0, z: -10.2, r: 3.8, label: 'أعمالنا', face: 0 }, H + 1.1);
   brazier(-6.2, -11.4); brazier(6.2, -11.4);
 }
 // services: frieze on the left wall
